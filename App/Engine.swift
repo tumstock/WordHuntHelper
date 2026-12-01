@@ -1,0 +1,260 @@
+import Foundation
+import CoreGraphics
+import QuartzCore
+
+/// Turns incoming screen frames into a board, solves it, and tracks which word is next.
+final class Engine {
+    static let shared = Engine()
+
+    struct Snapshot {
+        var n = 4
+        var letters: [Character] = []
+        var queue: [FoundWord] = []
+        var index = 0
+        var earned = 0
+        var totalPossible = 0
+        var lit: [Bool] = []
+        var status = "Step 1: start screen reading"
+        var current: FoundWord? { index < queue.count ? queue[index] : nil }
+    }
+
+    var onSnapshot: ((Snapshot) -> Void)?
+
+    private let q = DispatchQueue(label: "whh.engine")
+    private let ocrQ = DispatchQueue(label: "whh.ocr", qos: .userInitiated)
+
+    // settings
+    private var rage = false
+    private var commonOnly = true
+    private var swipeAdvance = true
+
+    // board state
+    private var snap = Snapshot()
+    private var grid: Grid?
+    private var candidate: String?
+    private var locked = false
+    private var ocrBusy = false
+    private var lastOCR: CFTimeInterval = 0
+    private var mismatchCount = 0
+    private var emptyCount = 0
+    private var found: [FoundWord] = []
+    private var done: Set<String> = []
+
+    // swipe detection
+    private var baseline: [SIMD3<Float>] = []
+    private var litSince: [CFTimeInterval] = []
+    private var sawSwipe = false
+
+    private init() {
+        q.async {
+            Solver.shared.load()
+            self.publish()
+        }
+    }
+
+    // MARK: settings & controls
+
+    func configure(rage: Bool, commonOnly: Bool, swipeAdvance: Bool) {
+        q.async {
+            let resolve = commonOnly != self.commonOnly
+            let requeue = rage != self.rage
+            self.rage = rage
+            self.commonOnly = commonOnly
+            self.swipeAdvance = swipeAdvance
+            guard self.locked else { return }
+            if resolve {
+                self.solveCurrent(keepEarned: true)
+            } else if requeue {
+                self.snap.queue = Solver.buildQueue(self.found.filter { !self.done.contains($0.word) }, rage: rage)
+                self.snap.index = 0
+            }
+            self.publish()
+        }
+    }
+
+    func next(accepted: Bool) { q.async { self.advance(accepted: accepted) } }
+
+    func previous() {
+        q.async {
+            guard self.snap.index > 0 else { return }
+            self.snap.index -= 1
+            let w = self.snap.queue[self.snap.index]
+            self.done.remove(w.word)
+            self.snap.earned = max(0, self.snap.earned - w.points)
+            self.publish()
+        }
+    }
+
+    func rescan() { q.async { self.unlock(status: "Reading the board again…") } }
+
+    func handle(frame image: CGImage) { q.async { self.process(image) } }
+
+    // MARK: frame processing
+
+    private func process(_ image: CGImage) {
+        let now = CACurrentMediaTime()
+        let size = CGSize(width: image.width, height: image.height)
+        if !locked && snap.status.hasPrefix("Step 1") { setStatus("Looking for the board…") }
+
+        if locked, let g = grid, g.size == size { detectSwipe(image, g, now) }
+
+        let interval: CFTimeInterval = locked ? 2.0 : 0.4
+        guard !ocrBusy, now - lastOCR > interval else { return }
+        ocrBusy = true
+        lastOCR = now
+        let currentGrid = grid
+        let wasLocked = locked
+        ocrQ.async {
+            var g = currentGrid
+            var chars: [OCRChar]? = nil
+            if !wasLocked || g == nil || g!.size != size {
+                let all = BoardReader.recognize(image, minTextHeight: 0.01)
+                chars = all
+                g = BoardReader.detectGrid(all, size: size)
+            }
+            var letters: [Character?] = []
+            if let g { letters = BoardReader.readLetters(grid: g, chars: chars, image: image) }
+            self.q.async {
+                self.ocrBusy = false
+                self.handleRead(grid: g, letters: letters)
+            }
+        }
+    }
+
+    private func handleRead(grid g: Grid?, letters: [Character?]) {
+        guard let g else {
+            if !locked { setStatus("Looking for the board…") }
+            return
+        }
+        let str = String(letters.map { $0 ?? "?" })
+        if locked {
+            let known = letters.compactMap { $0 }.count
+            emptyCount = known < letters.count / 2 ? emptyCount + 1 : 0
+            let diff = zip(str, snap.letters).filter { $0 != "?" && $0 != $1 }.count
+            mismatchCount = diff >= 3 ? mismatchCount + 1 : 0
+            if mismatchCount >= 2 { unlock(status: "New board, reading…") }
+            else if emptyCount >= 3 { unlock(status: "Looking for the board…") }
+            return
+        }
+        grid = g
+        let complete = letters.count == g.n * g.n && !str.contains("?")
+        guard complete else {
+            candidate = nil
+            setStatus("Reading letters… \(letters.compactMap { $0 }.count)/\(g.n * g.n)")
+            return
+        }
+        if candidate == str {
+            lock(g, str)
+        } else {
+            candidate = str
+            setStatus("Checking letters…")
+        }
+    }
+
+    private func lock(_ g: Grid, _ str: String) {
+        locked = true
+        grid = g
+        mismatchCount = 0
+        emptyCount = 0
+        baseline = []
+        litSince = []
+        sawSwipe = false
+        snap.n = g.n
+        snap.letters = Array(str)
+        solveCurrent(keepEarned: false)
+        publish()
+    }
+
+    private func solveCurrent(keepEarned: Bool) {
+        let bytes = Array(String(snap.letters).lowercased().utf8)
+        found = Solver.shared.solve(letters: bytes, n: snap.n, commonOnly: commonOnly)
+        if !keepEarned { done = [] ; snap.earned = 0 }
+        snap.totalPossible = found.reduce(0) { $0 + $1.points }
+        snap.queue = Solver.buildQueue(found.filter { !done.contains($0.word) }, rage: rage)
+        snap.index = 0
+        snap.status = "\(found.count) words on this board"
+    }
+
+    private func unlock(status: String) {
+        locked = false
+        candidate = nil
+        grid = nil
+        snap.queue = []
+        snap.letters = []
+        snap.lit = []
+        snap.index = 0
+        snap.status = status
+        publish()
+    }
+
+    // MARK: swipe detection
+
+    private func detectSwipe(_ image: CGImage, _ g: Grid, _ now: CFTimeInterval) {
+        let colors = PixelSampler.colors(image: image, grid: g)
+        guard colors.count == g.n * g.n else { return }
+        if baseline.count != colors.count {
+            let m = median(colors)
+            baseline = Array(repeating: m, count: colors.count)
+            litSince = Array(repeating: 0, count: colors.count)
+        }
+        var lit = [Bool](repeating: false, count: colors.count)
+        for i in 0..<colors.count {
+            let d = colors[i] - baseline[i]
+            let dist = (d * d).sum().squareRoot()
+            if dist > 45 {
+                lit[i] = true
+                if litSince[i] == 0 {
+                    litSince[i] = now
+                } else if now - litSince[i] > 4 {
+                    // lit for too long: something is covering it, treat as the new normal
+                    baseline[i] = colors[i]
+                    litSince[i] = 0
+                    lit[i] = false
+                }
+            } else {
+                litSince[i] = 0
+                baseline[i] = baseline[i] * 0.9 + colors[i] * 0.1
+            }
+        }
+        let litCount = lit.filter { $0 }.count
+        let changed = lit != snap.lit
+        snap.lit = lit
+        if litCount >= 2 {
+            sawSwipe = true
+        } else if litCount == 0 && sawSwipe {
+            sawSwipe = false
+            if swipeAdvance {
+                advance(accepted: true)
+                return
+            }
+        }
+        if changed { publish() }
+    }
+
+    private func median(_ colors: [SIMD3<Float>]) -> SIMD3<Float> {
+        func med(_ v: [Float]) -> Float { let s = v.sorted(); return s[s.count / 2] }
+        return SIMD3<Float>(med(colors.map { $0.x }), med(colors.map { $0.y }), med(colors.map { $0.z }))
+    }
+
+    // MARK: helpers
+
+    private func advance(accepted: Bool) {
+        guard snap.index < snap.queue.count else { return }
+        let w = snap.queue[snap.index]
+        if accepted { snap.earned += w.points }
+        done.insert(w.word)
+        snap.index += 1
+        publish()
+    }
+
+    private func setStatus(_ s: String) {
+        guard snap.status != s else { return }
+        snap.status = s
+        publish()
+    }
+
+    private func publish() {
+        let s = snap
+        DispatchQueue.main.async { self.onSnapshot?(s) }
+    }
+}
