@@ -116,6 +116,88 @@ enum BoardReader {
         return best
     }
 
+    // MARK: colour-based tile finder
+
+    /// Finds the wooden tiles by colour (tan tiles on a dark green board).
+    static func detectTiles(_ image: CGImage) -> Grid? {
+        let w = image.width, h = image.height
+        guard w > 50, h > 50 else { return nil }
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        let ok: Bool = buf.withUnsafeMutableBytes { ptr in
+            guard let ctx = CGContext(data: ptr.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                      bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard ok else { return nil }
+
+        func isTile(_ x: Int, _ y: Int) -> Bool {
+            let o = (y * w + x) * 4
+            let r = Int(buf[o]), g = Int(buf[o + 1]), b = Int(buf[o + 2])
+            return r > 150 && g * 100 > r * 68 && g * 100 < r * 98 && b * 100 > g * 35 && b * 100 < g * 90
+        }
+
+        func bands(_ on: [Bool], minLen: Int) -> [(Int, Int)] {
+            var out: [(Int, Int)] = []
+            var start = -1, lastOn = -10
+            for (i, v) in on.enumerated() where v {
+                if start < 0 { start = i } else if i - lastOn > 3 { out.append((start, lastOn)); start = i }
+                lastOn = i
+            }
+            if start >= 0 { out.append((start, lastOn)) }
+            return out.filter { $0.1 - $0.0 + 1 >= minLen }
+        }
+
+        // rows that are mostly tile-coloured
+        var rowOn = [Bool](repeating: false, count: h)
+        let samplesPerRow = w / 2
+        for y in 0..<h {
+            var c = 0
+            var x = 0
+            while x < w { if isTile(x, y) { c += 1 }; x += 2 }
+            rowOn[y] = c > samplesPerRow / 8
+        }
+        let rowBands = bands(rowOn, minLen: max(8, h / 60))
+
+        var best: Grid?
+        for n in [5, 4, 3] where rowBands.count >= n {
+            for s in 0...(rowBands.count - n) {
+                let win = Array(rowBands[s..<(s + n)])
+                let heights = win.map { CGFloat($0.1 - $0.0 + 1) }
+                let mh = avg(heights)
+                guard heights.allSatisfy({ abs($0 - mh) < mh * 0.3 }) else { continue }
+                let ys = win.map { CGFloat($0.0 + $0.1) / 2 }
+                let dy = zip(ys.dropFirst(), ys).map { $0 - $1 }
+                let pitch = avg(dy)
+                guard pitch > mh, dy.allSatisfy({ abs($0 - pitch) < pitch * 0.2 }) else { continue }
+
+                // columns inside those rows
+                var colCount = [Int](repeating: 0, count: w)
+                var sampled = 0
+                for band in win {
+                    var y = band.0
+                    while y <= band.1 {
+                        sampled += 1
+                        for x in 0..<w where isTile(x, y) { colCount[x] += 1 }
+                        y += 2
+                    }
+                }
+                let colBands = bands(colCount.map { $0 > sampled * 3 / 10 }, minLen: Int(mh * 0.5))
+                guard colBands.count == n else { continue }
+                let widths = colBands.map { CGFloat($0.1 - $0.0 + 1) }
+                guard widths.allSatisfy({ abs($0 - mh) < mh * 0.35 }) else { continue }
+                let xs = colBands.map { CGFloat($0.0 + $0.1) / 2 }
+                let dx = zip(xs.dropFirst(), xs).map { $0 - $1 }
+                guard dx.allSatisfy({ abs($0 - pitch) < pitch * 0.25 }) else { continue }
+                if best == nil || pitch > best!.pitch {
+                    best = Grid(n: n, xs: xs, ys: ys, pitch: pitch, size: CGSize(width: w, height: h))
+                }
+            }
+        }
+        return best
+    }
+
     /// Short text for the status line: how many letters were seen, roughly row by row.
     static func describe(_ chars: [OCRChar]) -> String {
         let big = chars.filter { $0.rect.height > 8 }.sorted {
@@ -166,10 +248,15 @@ enum BoardReader {
                 result[i] = best?.ch
             }
         }
-        let missing = (0..<count).filter { result[$0] == nil }
-        if !missing.isEmpty {
+        for r in 0..<grid.n {
+            let missing = (r * grid.n..<(r + 1) * grid.n).filter { result[$0] == nil }
+            guard !missing.isEmpty else { continue }
             let got = stripRead(grid: grid, cells: missing, image: image)
             for (k, i) in missing.enumerated() where k < got.count { result[i] = got[k] }
+        }
+        // anything still missing: try each tile on its own, bigger
+        for i in 0..<count where result[i] == nil {
+            result[i] = stripRead(grid: grid, cells: [i], image: image).first ?? nil
         }
         return result
     }

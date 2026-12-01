@@ -9,7 +9,7 @@ enum OverlayRenderer {
     static let size = CGSize(width: 480, height: 560)
 
     static let bg = UIColor(red: 0.06, green: 0.09, blue: 0.11, alpha: 1)
-    static let tile = UIColor(red: 0.91, green: 0.84, blue: 0.68, alpha: 1)
+    static let tile = UIColor(red: 0.80, green: 0.87, blue: 0.95, alpha: 1)
     static let dim = UIColor(red: 0.16, green: 0.21, blue: 0.25, alpha: 1)
     static let teal = UIColor(red: 0.17, green: 0.76, blue: 0.68, alpha: 1)
     static let red = UIColor(red: 1.0, green: 0.42, blue: 0.32, alpha: 1)
@@ -58,7 +58,7 @@ enum OverlayRenderer {
                     p.stroke()
                 }
                 let letterColor: UIColor = order == nil ? UIColor(white: 0.55, alpha: 1)
-                    : (order == 0 ? .white : UIColor(red: 0.14, green: 0.10, blue: 0.05, alpha: 1))
+                    : (order == 0 ? .white : UIColor(red: 0.05, green: 0.10, blue: 0.16, alpha: 1))
                 drawText(String(s.letters[i]).lowercased(),
                          in: CGRect(x: r.minX, y: r.midY - cell * 0.33, width: cell, height: cell * 0.66),
                          font: .monospacedSystemFont(ofSize: cell * 0.48, weight: .bold), color: letterColor)

@@ -121,7 +121,9 @@ final class Engine {
         ocrQ.async {
             var g = currentGrid
             var chars: [OCRChar]? = nil
-            if !wasLocked || g == nil || g!.size != size {
+            if !wasLocked || g == nil || g!.size != size, let tg = BoardReader.detectTiles(image) {
+                g = tg
+            } else if !wasLocked || g == nil || g!.size != size {
                 var all = BoardReader.recognize(image, minTextHeight: 0.01)
                 g = BoardReader.detectGrid(all, size: size)
                 if g == nil {
