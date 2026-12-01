@@ -27,6 +27,7 @@ enum BoardReader {
     static func mapChar(_ c: Character) -> Character? {
         switch c {
         case "A"..."Z": return c
+        case "a"..."k", "m"..."z": return Character(c.uppercased())
         case "0": return "O"
         case "1", "|", "l": return "I"
         case "8": return "B"
@@ -35,9 +36,9 @@ enum BoardReader {
     }
 
     /// Runs Vision text recognition and returns every letter with its own box.
-    static func recognize(_ image: CGImage, minTextHeight: Float) -> [OCRChar] {
+    static func recognize(_ image: CGImage, minTextHeight: Float, fast: Bool = false) -> [OCRChar] {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
+        request.recognitionLevel = fast ? .fast : .accurate
         request.usesLanguageCorrection = false
         request.minimumTextHeight = minTextHeight
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
@@ -80,11 +81,12 @@ enum BoardReader {
         }
         let rowYs = rows.map { row in avg(row.map { $0.rect.midY }) }
 
+        var best: Grid?
         for n in [5, 4, 3] {
             guard rows.count >= n else { continue }
             for s in 0...(rows.count - n) {
                 let window = Array(rows[s..<(s + n)])
-                guard window.allSatisfy({ $0.count >= 2 }) else { continue }
+                guard window.allSatisfy({ $0.count >= max(1, n / 2) }) else { continue }
                 let ys = Array(rowYs[s..<(s + n)])
                 let diffs = zip(ys.dropFirst(), ys).map { $0 - $1 }
                 let pitch = avg(diffs)
@@ -101,14 +103,49 @@ enum BoardReader {
                         cols.append([c.rect.midX])
                     }
                 }
-                let xs = cols.filter { $0.count >= 2 }.map { avg($0) }
+                let xs = cols.map { avg($0) }
                 guard xs.count == n else { continue }
                 let xd = zip(xs.dropFirst(), xs).map { $0 - $1 }
                 guard xd.allSatisfy({ abs($0 - pitch) < pitch * 0.25 }) else { continue }
-                return Grid(n: n, xs: xs, ys: ys, pitch: pitch, size: size)
+                // the game board is the biggest letter grid on screen (bigger than our floating window)
+                if best == nil || pitch > best!.pitch * 1.1 || (n > best!.n && pitch > best!.pitch * 0.9) {
+                    best = Grid(n: n, xs: xs, ys: ys, pitch: pitch, size: size)
+                }
             }
         }
-        return nil
+        return best
+    }
+
+    /// Short text for the status line: how many letters were seen, roughly row by row.
+    static func describe(_ chars: [OCRChar]) -> String {
+        let big = chars.filter { $0.rect.height > 8 }.sorted {
+            abs($0.rect.midY - $1.rect.midY) < 10 ? $0.rect.midX < $1.rect.midX : $0.rect.midY < $1.rect.midY
+        }
+        return "saw \(big.count) letters: " + String(big.prefix(40).map { $0.ch })
+    }
+
+    /// The captured frame with every recognised letter boxed, for troubleshooting.
+    static func debugImage(_ image: CGImage, chars: [OCRChar], grid: Grid?) -> CGImage? {
+        let w = image.width, h = image.height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        // flip so we can draw in top-left coordinates
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.setStrokeColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        ctx.setLineWidth(2)
+        for c in chars { ctx.stroke(c.rect) }
+        if let g = grid {
+            ctx.setStrokeColor(CGColor(red: 0, green: 0.8, blue: 0, alpha: 1))
+            ctx.setLineWidth(3)
+            for i in 0..<(g.n * g.n) {
+                let p = g.center(i)
+                ctx.stroke(CGRect(x: p.x - g.pitch * 0.4, y: p.y - g.pitch * 0.4, width: g.pitch * 0.8, height: g.pitch * 0.8))
+            }
+        }
+        return ctx.makeImage()
     }
 
     /// Letter for every tile. Uses the full-screen OCR where it hit a tile, and

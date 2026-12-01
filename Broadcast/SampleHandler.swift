@@ -62,7 +62,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         autoreleasepool {
             let width = CGFloat(CVPixelBufferGetWidth(pixelBuffer))
             guard width > 0 else { return }
-            let scale = 540.0 / width
+            let scale = min(1.0, 720.0 / width)
             let image = CIImage(cvPixelBuffer: pixelBuffer)
                 .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             let options: [CIImageRepresentationOption: Any] = [

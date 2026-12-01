@@ -45,6 +45,11 @@ final class Engine {
     private var litSince: [CFTimeInterval] = []
     private var sawSwipe = false
 
+    // troubleshooting
+    private var lastImage: CGImage?
+    private var lastChars: [OCRChar] = []
+    private var lastSeen = ""
+
     private init() {
         q.async {
             Solver.shared.load()
@@ -87,12 +92,21 @@ final class Engine {
 
     func rescan() { q.async { self.unlock(status: "Reading the board again…") } }
 
+    /// Last captured frame with the letters it recognised boxed in red and the board in green.
+    func debugImage(_ done: @escaping (CGImage?) -> Void) {
+        q.async {
+            let img = self.lastImage.flatMap { BoardReader.debugImage($0, chars: self.lastChars, grid: self.grid) }
+            DispatchQueue.main.async { done(img) }
+        }
+    }
+
     func handle(frame image: CGImage) { q.async { self.process(image) } }
 
     // MARK: frame processing
 
     private func process(_ image: CGImage) {
         let now = CACurrentMediaTime()
+        lastImage = image
         let size = CGSize(width: image.width, height: image.height)
         if !locked && snap.status.hasPrefix("Step 1") { setStatus("Looking for the board…") }
 
@@ -108,14 +122,27 @@ final class Engine {
             var g = currentGrid
             var chars: [OCRChar]? = nil
             if !wasLocked || g == nil || g!.size != size {
-                let all = BoardReader.recognize(image, minTextHeight: 0.01)
-                chars = all
+                var all = BoardReader.recognize(image, minTextHeight: 0.01)
                 g = BoardReader.detectGrid(all, size: size)
+                if g == nil {
+                    let fastChars = BoardReader.recognize(image, minTextHeight: 0.01, fast: true)
+                    if let fg = BoardReader.detectGrid(fastChars, size: size) {
+                        g = fg
+                        all = fastChars
+                    } else if fastChars.count > all.count {
+                        all = fastChars
+                    }
+                }
+                chars = all
             }
             var letters: [Character?] = []
             if let g { letters = BoardReader.readLetters(grid: g, chars: chars, image: image) }
             self.q.async {
                 self.ocrBusy = false
+                if let chars {
+                    self.lastChars = chars
+                    self.lastSeen = BoardReader.describe(chars)
+                }
                 self.handleRead(grid: g, letters: letters)
             }
         }
@@ -123,7 +150,7 @@ final class Engine {
 
     private func handleRead(grid g: Grid?, letters: [Character?]) {
         guard let g else {
-            if !locked { setStatus("Looking for the board…") }
+            if !locked { setStatus("Looking for the board… (\(lastSeen))") }
             return
         }
         let str = String(letters.map { $0 ?? "?" })

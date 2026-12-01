@@ -27,6 +27,7 @@ targets:
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
+        NSPhotoLibraryAddUsageDescription: Saves a troubleshooting picture of what the screen reader sees.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.whhelper.app

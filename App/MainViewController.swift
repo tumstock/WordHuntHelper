@@ -162,6 +162,8 @@ final class MainViewController: UIViewController {
         buttons.distribution = .fillEqually
         buttons.spacing = 8
         stack.addArrangedSubview(buttons)
+        let debugButton = smallButton("Save what it sees to Photos (for troubleshooting)", #selector(saveDebug))
+        stack.addArrangedSubview(debugButton)
         stack.addArrangedSubview(label("In the floating window: ⏩ = next word, ⏪ = previous word, ⏸ = pause auto-next.",
                                        size: 13, weight: .regular, color: UIColor(white: 0.65, alpha: 1)))
     }
@@ -229,6 +231,17 @@ final class MainViewController: UIViewController {
     @objc private func skipTapped() { Engine.shared.next(accepted: false) }
     @objc private func nextTapped() { Engine.shared.next(accepted: true) }
     @objc private func rescanTapped() { Engine.shared.rescan() }
+
+    @objc private func saveDebug() {
+        Engine.shared.debugImage { [weak self] img in
+            guard let img else {
+                self?.statusLabel.text = "Nothing captured yet. Start screen reading and open the game first."
+                return
+            }
+            UIImageWriteToSavedPhotosAlbum(UIImage(cgImage: img), nil, nil, nil)
+            self?.statusLabel.text = "Saved to Photos. Red boxes = letters it read, green = the board it found."
+        }
+    }
 
     // MARK: updates
 
