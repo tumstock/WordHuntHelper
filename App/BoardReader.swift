@@ -234,9 +234,10 @@ enum BoardReader {
     /// re-reads the rest by pasting tile crops side by side into one strip.
     static func readLetters(grid: Grid, chars: [OCRChar]?, image: CGImage) -> [Character?] {
         let count = grid.n * grid.n
-        var result = [Character?](repeating: nil, count: count)
+        var result = LetterMatcher.readTiles(grid: grid, image: image)
+        if result.count != count { result = [Character?](repeating: nil, count: count) }
         if let chars {
-            for i in 0..<count {
+            for i in 0..<count where result[i] == nil {
                 let c = grid.center(i)
                 let near = chars.filter {
                     hypot($0.rect.midX - c.x, $0.rect.midY - c.y) < grid.pitch * 0.3 &&
