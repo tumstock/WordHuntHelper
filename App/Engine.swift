@@ -44,6 +44,13 @@ final class Engine {
     private var baseline: [SIMD3<Float>] = []
     private var litSince: [CFTimeInterval] = []
     private var sawSwipe = false
+    private var swipeCells: Set<Int> = []
+
+    // the game's own "WORDS: N" counter
+    private var wordCount: Int?
+    private var countMisses = 0
+    private var lastBoardCheck: CFTimeInterval = 0
+    private var counterWorks: Bool { wordCount != nil && countMisses < 8 }
 
     // troubleshooting
     private var lastImage: CGImage?
@@ -112,12 +119,30 @@ final class Engine {
 
         if locked, let g = grid, g.size == size { detectSwipe(image, g, now) }
 
-        let interval: CFTimeInterval = locked ? 2.0 : 0.4
+        let interval: CFTimeInterval = 0.4
         guard !ocrBusy, now - lastOCR > interval else { return }
         ocrBusy = true
         lastOCR = now
         let currentGrid = grid
         let wasLocked = locked
+
+        // While a board is locked: read the WORDS counter often, re-check the board now and then.
+        if wasLocked, let g = currentGrid, g.size == size {
+            let boardCheck = now - lastBoardCheck > 2
+            if boardCheck { lastBoardCheck = now }
+            ocrQ.async {
+                let count = BoardReader.readWordCount(image, grid: g)
+                let letters = boardCheck ? LetterMatcher.readTiles(grid: g, image: image) : []
+                self.q.async {
+                    self.ocrBusy = false
+                    guard self.locked else { return }
+                    self.handleCount(count)
+                    if boardCheck { self.handleRead(grid: g, letters: letters) }
+                }
+            }
+            return
+        }
+
         ocrQ.async {
             var g = currentGrid
             var chars: [OCRChar]? = nil
@@ -188,6 +213,10 @@ final class Engine {
         baseline = []
         litSince = []
         sawSwipe = false
+        swipeCells = []
+        wordCount = nil
+        countMisses = 0
+        lastBoardCheck = CACurrentMediaTime()
         snap.n = g.n
         snap.letters = Array(str)
         solveCurrent(keepEarned: false)
@@ -248,16 +277,31 @@ final class Engine {
         let litCount = lit.filter { $0 }.count
         let changed = lit != snap.lit
         snap.lit = lit
-        if litCount >= 2 {
-            sawSwipe = true
+        if litCount >= 1 {
+            if litCount >= 2 { sawSwipe = true }
+            for i in 0..<lit.count where lit[i] { swipeCells.insert(i) }
         } else if litCount == 0 && sawSwipe {
             sawSwipe = false
-            if swipeAdvance {
+            let cells = swipeCells
+            swipeCells = []
+            // Only used when the WORDS counter can't be read: the swipe has to cover exactly the shown tiles.
+            if swipeAdvance, !counterWorks, let cur = snap.current, cells == Set(cur.path) {
                 advance(accepted: true)
                 return
             }
+        } else {
+            swipeCells = []
         }
         if changed { publish() }
+    }
+
+    private func handleCount(_ c: Int?) {
+        guard let c else { countMisses += 1; return }
+        countMisses = 0
+        if let old = wordCount, c > old, c - old <= 3, swipeAdvance {
+            for _ in 0..<(c - old) { advance(accepted: true) }
+        }
+        wordCount = c
     }
 
     private func median(_ colors: [SIMD3<Float>]) -> SIMD3<Float> {

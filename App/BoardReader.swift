@@ -198,6 +198,30 @@ enum BoardReader {
         return best
     }
 
+    /// Reads the game's "WORDS: N" counter from the area above the board.
+    static func readWordCount(_ image: CGImage, grid: Grid) -> Int? {
+        let bottom = Int(grid.ys[0] - grid.pitch)
+        guard bottom > 40,
+              let crop = image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: bottom)) else { return nil }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        do { try VNImageRequestHandler(cgImage: crop, options: [:]).perform([request]) } catch { return nil }
+        for obs in request.results ?? [] {
+            for cand in obs.topCandidates(2) {
+                let s = cand.string.uppercased()
+                guard let r = s.range(of: "WORDS") ?? s.range(of: "W0RDS") ?? s.range(of: "WORD") else { continue }
+                let tail = String(s[r.upperBound...])
+                    .replacingOccurrences(of: "O", with: "0")
+                    .replacingOccurrences(of: "I", with: "1")
+                    .replacingOccurrences(of: "L", with: "1")
+                let digits = tail.drop { !$0.isNumber }.prefix { $0.isNumber }
+                if let n = Int(digits) { return n }
+            }
+        }
+        return nil
+    }
+
     /// Short text for the status line: how many letters were seen, roughly row by row.
     static func describe(_ chars: [OCRChar]) -> String {
         let big = chars.filter { $0.rect.height > 8 }.sorted {

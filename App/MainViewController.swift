@@ -21,6 +21,7 @@ final class MainViewController: UIViewController {
     private var autoPaused = false
     private var shownIndex = -1
     private var shownWord = ""
+    private var pulse = false
 
     private var rage: Bool { modeControl.selectedSegmentIndex == 1 }
 
@@ -50,7 +51,11 @@ final class MainViewController: UIViewController {
         audio.start()
         applySettings()
         render()
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.render() }
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.pulse.toggle()
+            self.render()
+        }
     }
 
     // MARK: UI
@@ -108,7 +113,7 @@ final class MainViewController: UIViewController {
         pipButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
         pipButton.addTarget(self, action: #selector(startPiP), for: .touchUpInside)
         stack.addArrangedSubview(pipButton)
-        stack.addArrangedSubview(label("3. Open the game. The window floats on top: drag it away from the board. Swipe each word it shows; the next one appears after you lift your finger.",
+        stack.addArrangedSubview(label("3. Open the game. The window floats on top: drag it away from the board. Swipe the word it shows. It stays until the game's WORDS counter goes up.",
                                        size: 14, weight: .regular, color: UIColor(white: 0.75, alpha: 1)))
 
         // Preview (this is the view that becomes the floating window)
@@ -147,7 +152,7 @@ final class MainViewController: UIViewController {
 
         swipeSwitch.isOn = defaults.object(forKey: "swipe") as? Bool ?? true
         swipeSwitch.addTarget(self, action: #selector(settingsChanged), for: .valueChanged)
-        stack.addArrangedSubview(switchRow("Next word when I finish a swipe", swipeSwitch))
+        stack.addArrangedSubview(switchRow("Next word when the game accepts it", swipeSwitch))
 
         stack.addArrangedSubview(section("Also skip ahead on a timer"))
         timerControl.selectedSegmentIndex = defaults.integer(forKey: "timer")
@@ -271,6 +276,6 @@ final class MainViewController: UIViewController {
     }
 
     private func render() {
-        pip.show(OverlayRenderer.render(latest, rage: rage))
+        pip.show(OverlayRenderer.render(latest, rage: rage, pulse: pulse))
     }
 }

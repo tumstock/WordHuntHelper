@@ -9,66 +9,78 @@ enum OverlayRenderer {
     static let size = CGSize(width: 480, height: 560)
 
     static let bg = UIColor(red: 0.06, green: 0.09, blue: 0.11, alpha: 1)
-    static let tile = UIColor(red: 0.80, green: 0.87, blue: 0.95, alpha: 1)
     static let dim = UIColor(red: 0.16, green: 0.21, blue: 0.25, alpha: 1)
     static let teal = UIColor(red: 0.17, green: 0.76, blue: 0.68, alpha: 1)
     static let red = UIColor(red: 1.0, green: 0.42, blue: 0.32, alpha: 1)
 
-    static func render(_ s: Engine.Snapshot, rage: Bool) -> UIImage {
+    // Floating-window palette: chosen for contrast, not to match the game
+    static let board = UIColor(red: 0.02, green: 0.03, blue: 0.04, alpha: 1)
+    static let offTile = UIColor(red: 0.13, green: 0.15, blue: 0.17, alpha: 1)
+    static let pathTile = UIColor.white
+    static let startTile = UIColor(red: 0.13, green: 0.88, blue: 0.42, alpha: 1)
+    static let arrow = UIColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 1)
+    static let ink = UIColor(red: 0.02, green: 0.03, blue: 0.04, alpha: 1)
+
+    static func render(_ s: Engine.Snapshot, rage: Bool, pulse: Bool = false) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             let g = ctx.cgContext
-            bg.setFill()
+            board.setFill()
             g.fill(CGRect(origin: .zero, size: size))
-            let accent = rage ? red : teal
             let cur = s.current
 
             // Word (lowercase on purpose, so the screen reader never mistakes it for board tiles)
             let title = cur?.word ?? (s.queue.isEmpty ? "waiting…" : "all done")
-            let fontSize = min(56, 440 / max(1, CGFloat(title.count) * 0.6))
-            drawText(title, in: CGRect(x: 10, y: 14, width: 460, height: 70),
-                     font: .systemFont(ofSize: fontSize, weight: .heavy), color: .white)
-            let sub = cur.map { "+\($0.points)  ·  \(s.index + 1)/\(s.queue.count)  ·  \(s.earned) pts" } ?? s.status
+            let fontSize = min(60, 450 / max(1, CGFloat(title.count) * 0.62))
+            drawText(title, in: CGRect(x: 10, y: 10, width: 460, height: 72),
+                     font: .systemFont(ofSize: fontSize, weight: .black), color: .white)
+            let sub = cur.map { "+\($0.points)   \(s.index + 1)/\(s.queue.count)   \(s.earned) pts" } ?? s.status
             drawText(sub, in: CGRect(x: 10, y: 80, width: 460, height: 28),
-                     font: .monospacedSystemFont(ofSize: 20, weight: .semibold),
-                     color: cur == nil ? UIColor(white: 0.7, alpha: 1) : accent)
+                     font: .monospacedSystemFont(ofSize: 20, weight: .bold),
+                     color: cur == nil ? UIColor(white: 0.7, alpha: 1) : (rage ? red : startTile))
 
             let n = max(1, s.n)
             guard s.letters.count == n * n else { return }
-            let area = CGRect(x: 20, y: 116, width: 440, height: 440)
-            let gap: CGFloat = n >= 5 ? 8 : 10
+            let area = CGRect(x: 18, y: 116, width: 444, height: 444)
+            let gap: CGFloat = n >= 5 ? 8 : 12
             let cell = (area.width - gap * CGFloat(n - 1)) / CGFloat(n)
             func rect(_ i: Int) -> CGRect {
                 CGRect(x: area.minX + CGFloat(i % n) * (cell + gap),
                        y: area.minY + CGFloat(i / n) * (cell + gap), width: cell, height: cell)
             }
             let path = cur?.path ?? []
+            let radius = cell * 0.14
+
             for i in 0..<(n * n) {
                 let r = rect(i)
                 let order = path.firstIndex(of: i)
-                let fill: UIColor = order == 0 ? accent : (order != nil ? tile : dim)
+                let fill: UIColor = order == 0 ? startTile : (order != nil ? pathTile : offTile)
                 fill.setFill()
-                UIBezierPath(roundedRect: r, cornerRadius: cell * 0.16).fill()
+                UIBezierPath(roundedRect: r, cornerRadius: radius).fill()
+                let letterColor: UIColor = order == nil ? UIColor(white: 0.38, alpha: 1) : ink
+                drawText(String(s.letters[i]).lowercased(),
+                         in: CGRect(x: r.minX, y: r.midY - cell * 0.34, width: cell, height: cell * 0.68),
+                         font: .systemFont(ofSize: cell * 0.5, weight: .heavy), color: letterColor)
                 if i < s.lit.count, s.lit[i] {
-                    UIColor.white.setStroke()
-                    let p = UIBezierPath(roundedRect: r.insetBy(dx: 2, dy: 2), cornerRadius: cell * 0.16)
-                    p.lineWidth = 4
+                    UIColor(red: 0.3, green: 0.6, blue: 1, alpha: 1).setStroke()
+                    let p = UIBezierPath(roundedRect: r.insetBy(dx: 3, dy: 3), cornerRadius: radius)
+                    p.lineWidth = 6
                     p.stroke()
                 }
-                let letterColor: UIColor = order == nil ? UIColor(white: 0.55, alpha: 1)
-                    : (order == 0 ? .white : UIColor(red: 0.05, green: 0.10, blue: 0.16, alpha: 1))
-                drawText(String(s.letters[i]).lowercased(),
-                         in: CGRect(x: r.minX, y: r.midY - cell * 0.33, width: cell, height: cell * 0.66),
-                         font: .monospacedSystemFont(ofSize: cell * 0.48, weight: .bold), color: letterColor)
-                if let order {
-                    drawText("\(order + 1)", in: CGRect(x: r.minX + 6, y: r.minY + 4, width: 30, height: 22),
-                             font: .monospacedSystemFont(ofSize: 16, weight: .bold), color: letterColor,
-                             align: .left)
-                }
             }
-            // arrows
+
+            // Start tile: blinking ring
+            if let first = path.first {
+                let r = rect(first)
+                (pulse ? UIColor.white : arrow).setStroke()
+                let ring = UIBezierPath(roundedRect: r.insetBy(dx: -5, dy: -5), cornerRadius: radius + 5)
+                ring.lineWidth = pulse ? 9 : 6
+                ring.stroke()
+            }
+
+            // Arrows: thick yellow with a black outline
             if path.count > 1 {
                 let centers = path.map { CGPoint(x: rect($0).midX, y: rect($0).midY) }
                 for k in 0..<(centers.count - 1) {
@@ -76,28 +88,43 @@ enum OverlayRenderer {
                     let dx = b.x - a.x, dy = b.y - a.y
                     let len = max(1, hypot(dx, dy))
                     let ux = dx / len, uy = dy / len
-                    let end = CGPoint(x: b.x - ux * cell * 0.28, y: b.y - uy * cell * 0.28)
-                    for (w, color) in [(CGFloat(16), bg), (CGFloat(9), accent)] {
+                    let startPt = CGPoint(x: a.x + ux * cell * 0.22, y: a.y + uy * cell * 0.22)
+                    let end = CGPoint(x: b.x - ux * cell * 0.36, y: b.y - uy * cell * 0.36)
+                    let head: CGFloat = 34
+                    let tip = CGPoint(x: end.x + ux * head * 0.75, y: end.y + uy * head * 0.75)
+                    let left = CGPoint(x: end.x - uy * head * 0.62, y: end.y + ux * head * 0.62)
+                    let right = CGPoint(x: end.x + uy * head * 0.62, y: end.y - ux * head * 0.62)
+                    for (w, color) in [(CGFloat(24), ink), (CGFloat(13), arrow)] {
                         g.setStrokeColor(color.cgColor)
                         g.setLineWidth(w)
                         g.setLineCap(.round)
-                        g.move(to: a)
+                        g.setLineJoin(.round)
+                        g.move(to: startPt)
                         g.addLine(to: end)
                         g.strokePath()
+                        g.setFillColor(color.cgColor)
+                        g.move(to: tip)
+                        g.addLine(to: left)
+                        g.addLine(to: right)
+                        g.closePath()
+                        if w > 20 {
+                            g.setLineWidth(10)
+                            g.drawPath(using: .fillStroke)
+                        } else {
+                            g.fillPath()
+                        }
                     }
-                    let head: CGFloat = 24
-                    let tip = CGPoint(x: end.x + ux * head * 0.6, y: end.y + uy * head * 0.6)
-                    let left = CGPoint(x: end.x - ux * head * 0.5 - uy * head * 0.6,
-                                       y: end.y - uy * head * 0.5 + ux * head * 0.6)
-                    let right = CGPoint(x: end.x - ux * head * 0.5 + uy * head * 0.6,
-                                        y: end.y - uy * head * 0.5 - ux * head * 0.6)
-                    g.setFillColor(accent.cgColor)
-                    g.move(to: tip)
-                    g.addLine(to: left)
-                    g.addLine(to: right)
-                    g.closePath()
-                    g.fillPath()
                 }
+            }
+
+            // Step numbers in a small dark badge so they read on any tile
+            for (k, i) in path.enumerated() {
+                let r = rect(i)
+                let badge = CGRect(x: r.minX + 5, y: r.minY + 5, width: 30, height: 26)
+                ink.withAlphaComponent(0.85).setFill()
+                UIBezierPath(roundedRect: badge, cornerRadius: 8).fill()
+                drawText("\(k + 1)", in: badge, font: .monospacedSystemFont(ofSize: 17, weight: .bold),
+                         color: k == 0 ? startTile : .white)
             }
         }
     }
