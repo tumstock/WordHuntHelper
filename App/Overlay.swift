@@ -6,7 +6,7 @@ import CoreMedia
 // MARK: - Drawing the floating window
 
 enum OverlayRenderer {
-    static let size = CGSize(width: 480, height: 560)
+    static let size = CGSize(width: 640, height: 360)
 
     static let bg = UIColor(red: 0.06, green: 0.09, blue: 0.11, alpha: 1)
     static let dim = UIColor(red: 0.16, green: 0.21, blue: 0.25, alpha: 1)
@@ -31,20 +31,29 @@ enum OverlayRenderer {
             g.fill(CGRect(origin: .zero, size: size))
             let cur = s.current
 
-            // Word (lowercase on purpose, so the screen reader never mistakes it for board tiles)
+            // Wide layout: mini board on the left (same layout as the real one), word on the right.
+            // Word is lowercase on purpose, so the screen reader never mistakes it for board tiles.
+            let panel = CGRect(x: 362, y: 0, width: 270, height: size.height)
             let title = cur?.word ?? (s.queue.isEmpty ? "waiting…" : "all done")
-            let fontSize = min(60, 450 / max(1, CGFloat(title.count) * 0.62))
-            drawText(title, in: CGRect(x: 10, y: 10, width: 460, height: 72),
+            let fontSize = min(64, panel.width / max(1, CGFloat(title.count) * 0.62))
+            drawText(title, in: CGRect(x: panel.minX, y: 70, width: panel.width, height: 90),
                      font: .systemFont(ofSize: fontSize, weight: .black), color: .white)
-            let sub = cur.map { "+\($0.points)   \(s.index + 1)/\(s.queue.count)   \(s.earned) pts" } ?? s.status
-            drawText(sub, in: CGRect(x: 10, y: 80, width: 460, height: 28),
-                     font: .monospacedSystemFont(ofSize: 20, weight: .bold),
-                     color: cur == nil ? UIColor(white: 0.7, alpha: 1) : (rage ? red : startTile))
+            if let cur {
+                drawText("+\(cur.points)", in: CGRect(x: panel.minX, y: 165, width: panel.width, height: 40),
+                         font: .monospacedSystemFont(ofSize: 32, weight: .heavy), color: rage ? red : startTile)
+                drawText("#\(s.index + 1) / \(s.queue.count)", in: CGRect(x: panel.minX, y: 220, width: panel.width, height: 30),
+                         font: .monospacedSystemFont(ofSize: 20, weight: .semibold), color: UIColor(white: 0.75, alpha: 1))
+                drawText("\(s.earned) pts", in: CGRect(x: panel.minX, y: 255, width: panel.width, height: 30),
+                         font: .monospacedSystemFont(ofSize: 20, weight: .semibold), color: UIColor(white: 0.75, alpha: 1))
+            } else {
+                drawText(s.status, in: CGRect(x: panel.minX, y: 170, width: panel.width, height: 60),
+                         font: .systemFont(ofSize: 18, weight: .semibold), color: UIColor(white: 0.75, alpha: 1))
+            }
 
             let n = max(1, s.n)
             guard s.letters.count == n * n else { return }
-            let area = CGRect(x: 18, y: 116, width: 444, height: 444)
-            let gap: CGFloat = n >= 5 ? 8 : 12
+            let area = CGRect(x: 10, y: 10, width: 340, height: 340)
+            let gap: CGFloat = n >= 5 ? 6 : 9
             let cell = (area.width - gap * CGFloat(n - 1)) / CGFloat(n)
             func rect(_ i: Int) -> CGRect {
                 CGRect(x: area.minX + CGFloat(i % n) * (cell + gap),
@@ -90,11 +99,11 @@ enum OverlayRenderer {
                     let ux = dx / len, uy = dy / len
                     let startPt = CGPoint(x: a.x + ux * cell * 0.22, y: a.y + uy * cell * 0.22)
                     let end = CGPoint(x: b.x - ux * cell * 0.36, y: b.y - uy * cell * 0.36)
-                    let head: CGFloat = 34
+                    let head: CGFloat = 28
                     let tip = CGPoint(x: end.x + ux * head * 0.75, y: end.y + uy * head * 0.75)
                     let left = CGPoint(x: end.x - uy * head * 0.62, y: end.y + ux * head * 0.62)
                     let right = CGPoint(x: end.x + uy * head * 0.62, y: end.y - ux * head * 0.62)
-                    for (w, color) in [(CGFloat(24), ink), (CGFloat(13), arrow)] {
+                    for (w, color) in [(CGFloat(20), ink), (CGFloat(11), arrow)] {
                         g.setStrokeColor(color.cgColor)
                         g.setLineWidth(w)
                         g.setLineCap(.round)
@@ -107,7 +116,7 @@ enum OverlayRenderer {
                         g.addLine(to: left)
                         g.addLine(to: right)
                         g.closePath()
-                        if w > 20 {
+                        if w > 15 {
                             g.setLineWidth(10)
                             g.drawPath(using: .fillStroke)
                         } else {
@@ -120,10 +129,10 @@ enum OverlayRenderer {
             // Step numbers in a small dark badge so they read on any tile
             for (k, i) in path.enumerated() {
                 let r = rect(i)
-                let badge = CGRect(x: r.minX + 5, y: r.minY + 5, width: 30, height: 26)
+                let badge = CGRect(x: r.minX + 4, y: r.minY + 4, width: 26, height: 22)
                 ink.withAlphaComponent(0.85).setFill()
                 UIBezierPath(roundedRect: badge, cornerRadius: 8).fill()
-                drawText("\(k + 1)", in: badge, font: .monospacedSystemFont(ofSize: 17, weight: .bold),
+                drawText("\(k + 1)", in: badge, font: .monospacedSystemFont(ofSize: 15, weight: .bold),
                          color: k == 0 ? startTile : .white)
             }
         }

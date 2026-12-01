@@ -210,7 +210,8 @@ enum BoardReader {
         for obs in request.results ?? [] {
             for cand in obs.topCandidates(2) {
                 let s = cand.string.uppercased()
-                guard let r = s.range(of: "WORDS") ?? s.range(of: "W0RDS") ?? s.range(of: "WORD") else { continue }
+                // Only the game's own label: our floating window never shows the word "WORDS".
+                guard let r = s.range(of: "WORDS") ?? s.range(of: "W0RDS") else { continue }
                 let tail = String(s[r.upperBound...])
                     .replacingOccurrences(of: "O", with: "0")
                     .replacingOccurrences(of: "I", with: "1")

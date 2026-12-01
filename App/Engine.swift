@@ -45,6 +45,10 @@ final class Engine {
     private var litSince: [CFTimeInterval] = []
     private var sawSwipe = false
     private var swipeCells: Set<Int> = []
+    private var lastSwipeCells: Set<Int> = []
+    private var lastSwipeEnd: CFTimeInterval = 0
+    private var anySwipeSeen = false
+    private var pendingCount: Int?
 
     // the game's own "WORDS: N" counter
     private var wordCount: Int?
@@ -214,6 +218,10 @@ final class Engine {
         litSince = []
         sawSwipe = false
         swipeCells = []
+        lastSwipeCells = []
+        lastSwipeEnd = 0
+        anySwipeSeen = false
+        pendingCount = nil
         wordCount = nil
         countMisses = 0
         lastBoardCheck = CACurrentMediaTime()
@@ -284,8 +292,11 @@ final class Engine {
             sawSwipe = false
             let cells = swipeCells
             swipeCells = []
-            // Only used when the WORDS counter can't be read: the swipe has to cover exactly the shown tiles.
-            if swipeAdvance, !counterWorks, let cur = snap.current, cells == Set(cur.path) {
+            lastSwipeCells = cells
+            lastSwipeEnd = now
+            anySwipeSeen = true
+            // Only used when the WORDS counter can't be read: the swipe has to cover the shown tiles.
+            if swipeAdvance, !counterWorks, let cur = snap.current, swipeMatches(cells, cur.path) {
                 advance(accepted: true)
                 return
             }
@@ -295,13 +306,25 @@ final class Engine {
         if changed { publish() }
     }
 
+    /// The swipe covered the suggested tiles (allowing one tile of slack either way).
+    private func swipeMatches(_ cells: Set<Int>, _ path: [Int]) -> Bool {
+        let p = Set(path)
+        return cells.intersection(p).count >= p.count - 1 && cells.count <= p.count + 1
+    }
+
     private func handleCount(_ c: Int?) {
         guard let c else { countMisses += 1; return }
         countMisses = 0
-        if let old = wordCount, c > old, c - old <= 3, swipeAdvance {
-            for _ in 0..<(c - old) { advance(accepted: true) }
+        // Only trust a number once it has been read twice in a row (avoids misreads).
+        guard pendingCount == c else { pendingCount = c; return }
+        defer { wordCount = c }
+        guard let old = wordCount, c > old, c - old <= 3, swipeAdvance, let cur = snap.current else { return }
+        // The counter went up. Move on only if that word was the one we showed:
+        // if you found a different word, the current suggestion stays.
+        let recent = CACurrentMediaTime() - lastSwipeEnd < 3
+        if !anySwipeSeen || (recent && swipeMatches(lastSwipeCells, cur.path)) {
+            advance(accepted: true)
         }
-        wordCount = c
     }
 
     private func median(_ colors: [SIMD3<Float>]) -> SIMD3<Float> {

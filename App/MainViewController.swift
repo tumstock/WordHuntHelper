@@ -113,7 +113,7 @@ final class MainViewController: UIViewController {
         pipButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
         pipButton.addTarget(self, action: #selector(startPiP), for: .touchUpInside)
         stack.addArrangedSubview(pipButton)
-        stack.addArrangedSubview(label("3. Open the game. The window floats on top: drag it away from the board. Swipe the word it shows. It stays until the game's WORDS counter goes up.",
+        stack.addArrangedSubview(label("3. Open the game. Drag the floating window into the empty green space right above the board (pinch it to make it bigger). Swipe the word it shows. It stays until the game's WORDS counter goes up.",
                                        size: 14, weight: .regular, color: UIColor(white: 0.75, alpha: 1)))
 
         // Preview (this is the view that becomes the floating window)
@@ -127,8 +127,8 @@ final class MainViewController: UIViewController {
             pip.view.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
             pip.view.topAnchor.constraint(equalTo: holder.topAnchor),
             pip.view.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
-            pip.view.widthAnchor.constraint(equalToConstant: 240),
-            pip.view.heightAnchor.constraint(equalToConstant: 280)
+            pip.view.widthAnchor.constraint(equalToConstant: 320),
+            pip.view.heightAnchor.constraint(equalToConstant: 180)
         ])
         stack.addArrangedSubview(holder)
 
